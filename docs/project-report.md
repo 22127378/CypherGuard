@@ -27,7 +27,7 @@ Lab đã được deploy và kiểm thử trên EKS thật hai lần (26/11 và 
 - Chế độ detect: 10/10 rule đạt target.
 - Chế độ prevent: chặn được ở mọi bước, Active Response kill container của kẻ tấn công trong 1–2 giây, Lambda cô lập role bị lạm dụng ngay lập tức.
 
-Việc chạy thật tìm ra **19 lỗi** mà kiểm tra offline không phát hiện được; tất cả đã sửa. Xem mục 4 và hai báo cáo phiên: [26/11](session-report-2026-11-26.md), [27/11](session-report-2026-11-27.md).
+Việc chạy thật tìm ra **19 lỗi** mà kiểm tra offline không phát hiện được; tất cả đã sửa (ảnh hưởng nếu bị khai thác: mục 4.2). Xem hai báo cáo phiên: [26/11](session-report-2026-11-26.md), [27/11](session-report-2026-11-27.md).
 
 ## 2. Kiến trúc
 
@@ -235,7 +235,39 @@ Delivery Falco → Wazuh: 20/20 (cách nhau 3s), 30/30 (liên tục), 20/20 (res
 
 **Chưa làm:** baseline 24 giờ, viết blog và quay video.
 
-## 4. Tiến độ theo tiêu chí thành công trong proposal
+## 4. Ảnh hưởng nếu lỗ hổng bị khai thác
+
+Mục này trả lời câu hỏi "tại sao mỗi lớp đáng tồn tại": nếu lớp phòng thủ vắng mặt hoặc bị bypass, một cuộc tấn công thành công gây ra gì. Chia hai nhóm: các kỹ thuật tấn công mà hệ thống chống (4.1), và chính các lỗi trong hệ thống phòng thủ (4.2).
+
+### 4.1. Nếu một bước trong chuỗi tấn công thành công
+
+Các scene tạo thành một kill chain: một lớp thủng hiếm khi tự nó là thảm họa, nhưng **mỗi lớp thủng làm lớp sau rẻ đi**. Chuỗi điển hình: image độc (0) → đọc token (2) → IMDS (D) → container escape (B) → cluster-admin (3b) → exfil (4). Giá trị của phòng thủ nhiều lớp là bắt kẻ tấn công phải thắng nhiều lần liên tiếp.
+
+| Kỹ thuật (scene) | Ảnh hưởng nếu khai thác thành công | Mức |
+|---|---|---|
+| Image chưa ký / registry lạ (0, H) | Chạy code tùy ý **ngay từ lúc deploy** — supply-chain. Một image độc thay demo-app là backdoor hợp pháp trong cluster. Đây là gốc rễ, mọi scene sau đều dễ hơn | Nghiêm trọng |
+| Đọc ServiceAccount / IRSA token (2) | Token K8s API → liệt kê, sửa resource theo quyền SA. IRSA token → **giả danh pod gọi AWS** (đọc SSM), mở rộng ra ngoài cluster | Cao |
+| Lấy credential IMDS của node (D) | Node role mạnh hơn pod nhiều (quản ENI, pull ECR, EKS). Kẻ tấn công rời container, điều khiển ở tầng AWS; nếu credential bị dùng ngoài AWS thì lộ toàn bộ node | Cao |
+| Container escape / nsenter / runtime socket (B) | Thoát ra **host node** → đọc secret của *mọi* pod trên node đó, kể cả khác tenant. Một node nhiễm kéo theo nhiều workload | Nghiêm trọng |
+| Pod privileged + gán cluster-admin (3b) | **Chiếm toàn cluster**: đọc mọi secret, tạo/xóa mọi workload, cài persistence. Gần như không còn giới hạn trong cluster | Nghiêm trọng |
+| Tắt agent bảo mật / xóa log (G) | Mất **khả năng quan sát**: hành vi sau đó không được ghi, điều tra mù, dwell time của kẻ tấn công tăng từ giờ lên tháng | Cao |
+| Recon / quét cổng nội bộ (F) | Ít hại trực tiếp, nhưng là bàn đạp lateral movement — tìm DB, SIEM nội bộ để đánh tiếp | Trung bình |
+| Exfiltration mã hóa (4) | **Rò rỉ dữ liệu** khách hàng / secret. Nội dung mã hóa AES-256-GCM + RSA nên DLP theo nội dung không đọc được — đây là lý do phải phát hiện bằng *hành vi* (đọc `/data` + outbound), không phải nội dung | Cao |
+
+### 4.2. Nếu các lỗi trong hệ thống phòng thủ bị khai thác
+
+Đáng lo hơn, vì đây là lỗ hổng trong *chính công cụ bảo mật* và chỉ lộ ra khi chạy thật. Tất cả đã sửa; liệt kê để cho thấy công cụ tự động hóa có bề mặt tấn công riêng.
+
+| Lỗi | Ảnh hưởng nếu bị khai thác | Đã sửa bằng |
+|---|---|---|
+| Lambda auto-fix thiếu guard ở nhánh access key (#17) | Một GuardDuty finding giả hoặc sai (kể cả finding mẫu) nêu tên *bất kỳ* IAM user → Lambda vô hiệu key của user đó, **kể cả key vận hành của chính bạn**. Biến công cụ phòng thủ thành **DoS tự gây ra** — kẻ tấn công kích một finding để khóa admin ra ngoài | Guard `cipherguard-*` + loại trừ principal vận hành; chế độ dry-run |
+| Active Response giết nhầm pod hệ thống (#13) | Rule IMDS khớp VPC CNI (`aws-node`) → AR kill nó → **tự làm mất mạng cluster** (~940–1.400 lần trong 30 phút). Cơ chế "bảo vệ" tự tay làm sập hạ tầng | Rule loại trừ `kube-system` + script chỉ hành động trong `CG_AR_NAMESPACES` |
+| AR treo execd (#12) và SIGTERM bị bỏ qua (#14) | Đọc stdin bằng `cat` treo `wazuh-execd` → agent block → **mất alert**. SIGTERM bị PID 1 bỏ qua → script báo "đã kill" nhưng container **vẫn chạy**. Vừa mù, vừa **ảo tưởng an toàn** — tệ hơn không có phòng thủ, vì tạo niềm tin sai | `read` đúng một dòng; `kill -s SIGKILL` |
+| Rule báo động sai trên traffic hợp lệ (node cred 100301, đọc-secret khi 403) | **Alert fatigue**: alert thật bị chôn trong hàng nghìn false positive, đội vận hành tắt rule hoặc bỏ qua → mất phát hiện trên thực tế | Loại trừ IP NAT; thêm điều kiện status 2xx |
+
+**Bài học:** một hệ thống "tự phản hồi" mạnh mà sai một dòng (`cat` thay vì `read`, thiếu một guard) có thể gây hại ngang hoặc hơn chính mối đe dọa nó chống. Vì vậy mỗi cơ chế tự động trong dự án đều có **giới hạn cứng** (scope namespace, allowlist principal, dry-run), và **chạy thật là bắt buộc** — không lỗi nào trong nhóm 4.2 bị test offline bắt được.
+
+## 5. Tiến độ theo tiêu chí thành công trong proposal
 
 | Tiêu chí | Trạng thái |
 |---|---|
@@ -251,7 +283,7 @@ Delivery Falco → Wazuh: 20/20 (cách nhau 3s), 30/30 (liên tục), 20/20 (res
 | Smoke test pass mỗi lần deploy | **Đạt**: 11/11 ở cả detect và enforce |
 | Không có false positive critical trong 24 giờ baseline | **Chưa**. Đã loại một nguồn false positive lớn (khoảng 1.400 alert IMDS từ `aws-node`, lỗi #13). Bài 24 giờ chưa chạy |
 
-## 5. So với proposal
+## 6. So với proposal
 
 | Proposal | Thực tế | Lý do |
 |---|---|---|
@@ -264,11 +296,11 @@ Delivery Falco → Wazuh: 20/20 (cách nhau 3s), 30/30 (liên tục), 20/20 (res
 
 Toàn bộ 14 layer trong tech stack và cả bốn thành phần nhánh cloud response (CloudTrail, GuardDuty, EventBridge, Lambda) đều đã có.
 
-## 6. Chi phí và vận hành
+## 7. Chi phí và vận hành
 
 Các khoản tính theo giờ khi lab đang chạy: EKS control plane, 2 node t3.large, Wazuh t3.large, NAT Gateway. Ngoài ra có phí ghi log vào CloudWatch cho audit log. Mỗi session nên kết thúc bằng `make down`, rồi xem `make leftovers` để chắc không còn resource nào tính tiền. Bucket state, bảng lock, ECR và budget được giữ lại; các khoản này gần như không tốn tiền.
 
-## 7. Rủi ro còn lại
+## 8. Rủi ro còn lại
 
 | Rủi ro | Mức | Hướng xử lý |
 |---|---|---|
@@ -280,7 +312,7 @@ Các khoản tính theo giờ khi lab đang chạy: EKS control plane, 2 node t3
 | Ký keyless ghi digest và tên repo lên Rekor (log công khai) | Thấp | Có thể đổi sang ký bằng AWS KMS nếu cần giữ kín |
 | Tag `.sig` immutable khiến không ký lại được cùng một digest | Thấp | Mỗi commit tạo ra digest mới |
 
-## 8. Cách kiểm tra lại
+## 9. Cách kiểm tra lại
 
 ```bash
 make validate      # Terraform
