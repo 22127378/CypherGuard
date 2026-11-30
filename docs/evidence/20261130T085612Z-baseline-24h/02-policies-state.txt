@@ -1,0 +1,18 @@
+### Kyverno policies
+NAME                                                                         AGE   READY
+validatingpolicy.policies.kyverno.io/deny-cluster-admin-to-serviceaccounts   13m   true
+validatingpolicy.policies.kyverno.io/pod-security-baseline                   13m   true
+validatingpolicy.policies.kyverno.io/pod-security-restricted                 13m   true
+validatingpolicy.policies.kyverno.io/restrict-image-registries               13m   true
+
+NAME                                                                AGE   READY
+imagevalidatingpolicy.policies.kyverno.io/verify-image-signatures   13m   true
+
+### nodes
+NAME                                             STATUS   ROLES    AGE   VERSION
+ip-10-20-11-7.ap-southeast-1.compute.internal    Ready    <none>   18m   v1.33.13-eks-9adbfea
+ip-10-20-21-65.ap-southeast-1.compute.internal   Ready    <none>   18m   v1.33.13-eks-9adbfea
+
+### demo pod
+NAME                        READY   STATUS    RESTARTS   AGE   IP            NODE                                            NOMINATED NODE   READINESS GATES
+demo-app-745495db99-nfw78   1/1     Running   0          13m   10.20.2.112   ip-10-20-11-7.ap-southeast-1.compute.internal   <none>           <none>

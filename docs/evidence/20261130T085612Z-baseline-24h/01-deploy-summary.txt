@@ -1,0 +1,15 @@
+### deploy-detect (exit 0)
+TEST SUITE: None
+ok    demo-app rolled out
+ok    no Kubernetes API token mounted
+ok    IRSA role injected
+ok    no static AWS keys in env
+ok    running by digest
+ok    /healthz 200
+ok    IRSA -> SSM works: {"greeting": "hello from CipherGuard"}
+ok    image from another registry (unsigned) admitted (audit mode)
+ok    privileged pod admitted (audit mode)
+ok    hostPath mount of / admitted (audit mode)
+ok    cluster-admin bound to a ServiceAccount admitted (audit mode)
+
+smoke test passed (detect)
