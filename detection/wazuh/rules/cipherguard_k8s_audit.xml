@@ -57,10 +57,16 @@
   </rule>
 
   <!-- Step 3 / B: pod requesting host access or privileged mode (logged even if denied). -->
+  <!-- System controllers legitimately recreate host-access pods (aws-node,
+       kube-proxy, Falco use hostNetwork/privileged), so a Falco or CNI rollout
+       would otherwise fire this every time (risk report, rule 100205). Exclude
+       system:/eks: identities; an attacker's `kubectl run priv` is a human or
+       workload identity, not a controller. Mirrors 100204/100207. -->
   <rule id="100205" level="12">
     <if_sid>100200</if_sid>
     <field name="objectRef.resource">^pods$</field>
     <field name="verb">^create$</field>
+    <field name="user.username" type="pcre2">^(?!system:|eks:)</field>
     <regex type="pcre2">"privileged":\s*true|"hostPID":\s*true|"hostNetwork":\s*true|"hostPath":</regex>
     <description>Privileged/host-access pod requested: $(objectRef.namespace)/$(objectRef.name) by $(user.username)</description>
     <mitre><id>T1611</id></mitre>
