@@ -44,6 +44,22 @@ Two runs, one switch:
   exfiltration, alerts still fire, and Active Response isolates the pod's
   container (not the node, so the node keeps reporting).
 
+## Why every rung matters
+
+The chain is a kill chain, and each rung makes the next one cheaper. A poisoned
+image (stage 0) is remote code execution from the moment you deploy. Reading the
+pod's IRSA token (stage 2) lets the attacker impersonate the workload to AWS. A
+container escape (stage B) reaches the host node and every other pod's secrets
+on it. Binding `cluster-admin` to a ServiceAccount (stage 3b) is game over for
+the whole cluster. Killing the agent or wiping logs (stage G) doesn't steal
+anything — it just makes everything after it invisible, turning an afternoon's
+dwell time into months. And the exfil itself (stage 4) is the customer data
+walking out the door.
+
+No single layer has to be perfect, because the attacker has to beat all of them
+in a row. That's the whole argument for defence in depth: raise the cost of the
+*chain*, not just the links.
+
 ## Why the exfil is still caught
 
 The exfil script encrypts the body with AES-256-GCM and wraps the key with
@@ -73,6 +89,34 @@ A few things only showed up because every rule and gate has a test:
 - **Detection rules are replayed through a real `wazuh-analysisd`** — 26 sample
   events, each asserting a rule id and MITRE technique, including benign events
   that must *not* alert.
+
+## When the defenses are the vulnerability
+
+The most interesting bugs weren't in the attack — they were in the automated
+*response*, and they only surfaced on a real cluster. Automated defense has its
+own attack surface, and getting it slightly wrong hurts as much as the threat it
+guards against:
+
+- The auto-fix Lambda's "disable a leaked access key" path had no scope guard.
+  A single high-severity GuardDuty finding — including a false positive or
+  GuardDuty's own sample finding — naming *any* IAM user would have deactivated
+  that user's key, **including the operator's own**. A tool meant to contain an
+  attacker was one bad finding away from locking me out of my own account.
+- The Active Response rule for IMDS access matched the VPC CNI (`aws-node`), so
+  the "isolate the container" action started killing a system pod — roughly a
+  thousand times in half an hour. The safety mechanism was taking down the
+  cluster's networking.
+- The isolation script read its input with `cat`, which waits for an EOF that
+  `wazuh-execd` never sends. It hung, the agent blocked behind it, and alerts
+  were silently lost. A separate bug sent `SIGTERM` to a PID-1 process that
+  ignores it — so the script logged "stopped" while the attacker's container
+  kept running. Blind *and* falsely confident, which is worse than no defense.
+
+The fixes are all guardrails: the Lambda only ever touches `cipherguard-*`
+principals and never the operator roles; Active Response acts only inside an
+allowlisted namespace; the script reads one line and sends `SIGKILL`. The
+lesson that generalises: give any auto-remediation a hard blast-radius limit and
+a dry-run mode, and never trust it until it has run against production traffic.
 
 ## Results
 
